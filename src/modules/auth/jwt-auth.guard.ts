@@ -1,3 +1,4 @@
+
 import {
   CanActivate,
   ExecutionContext,
@@ -7,6 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { IS_PUBLIC_KEY } from './public.decorator.js';
+import { PrismaService } from '../../prisma/prisma.service.js';
 
 type AuthenticatedRequest = {
   headers: { authorization?: string | string[] };
@@ -18,23 +20,35 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly jwtService: JwtService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const isPublic = this.reflector.getAllAndOverride<boolean>(
+      IS_PUBLIC_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
     if (isPublic) return true;
 
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const header = request.headers.authorization;
-    const match = typeof header === 'string' ? /^Bearer (\S+)$/.exec(header) : null;
-    if (!match) throw new UnauthorizedException('Token de acceso requerido.');
+
+    const match =
+      typeof header === 'string'
+        ? /^Bearer (\S+)$/.exec(header)
+        : null;
+
+    if (!match) {
+      throw new UnauthorizedException('Token de acceso requerido.');
+    }
 
     let payload: Record<string, unknown>;
+
     try {
-      payload = await this.jwtService.verifyAsync<Record<string, unknown>>(match[1]);
+      payload = await this.jwtService.verifyAsync<Record<string, unknown>>(
+        match[1],
+      );
     } catch {
       throw new UnauthorizedException('Token inválido o vencido.');
     }
@@ -48,7 +62,22 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Token inválido.');
     }
 
-    request.user = { sub: payload.sub, email: payload.email };
+    const user = await this.prisma.users.findUnique({
+      where: { id: BigInt(payload.sub) },
+      select: { id: true, email: true },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException(
+        'El usuario ya no existe en el sistema.',
+      );
+    }
+
+    request.user = {
+      sub: user.id.toString(),
+      email: user.email,
+    };
+
     return true;
   }
 }
