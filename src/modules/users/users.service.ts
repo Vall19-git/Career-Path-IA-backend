@@ -1,3 +1,4 @@
+
 import {
   BadRequestException,
   ConflictException,
@@ -108,5 +109,23 @@ export class UsersService {
     });
 
     return this.serialize(user);
+  }
+
+  async remove(id: number) {
+    this.validateId(id);
+
+    const result = await this.prisma.users.deleteMany({
+      where: { id: BigInt(id) },
+    });
+
+    if (result.count === 0) {
+      throw new NotFoundException(
+        `No se encontró el usuario con id ${id}.`,
+      );
+    }
+
+    return {
+      message: 'Usuario eliminado correctamente.',
+    };
   }
 }
